@@ -1,0 +1,206 @@
+openapi: 3.1.0
+info:
+  title: GEM AI Service API
+  version: 1.0.0
+  description: Internal API contract for the GEM Smart Guide AI service.
+
+servers:
+  - url: http://localhost:8081
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                required:
+                  - status
+
+  /internal/info:
+    get:
+      summary: Internal service information
+      security:
+        - InternalApiKey: []
+      responses:
+        "200":
+          description: Service information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:
+                    type: string
+                  version:
+                    type: string
+                required:
+                  - service
+                  - version
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /internal/chat/stream:
+    post:
+      summary: Stream a persona chat response
+      description: |
+        Streams the assistant response using Server-Sent Events (SSE).
+
+        Events:
+        - delta: Contains a generated text chunk in the text field.
+          Example: {"text":"Hello "}
+        - done: Indicates successful completion and contains the model name
+          and latencyMs.
+          Example: {"model":"fake","latencyMs":412}
+        - error: Indicates a model generation failure after streaming starts.
+          Contains the error code.
+          Example: {"code":"model.failed"}
+
+        The context field is optional and defaults to an empty array.
+        The last message in the messages array must have the user role.
+
+        If generation fails after streaming starts, the HTTP status remains
+        200 and the failure is communicated through an SSE error event.
+      security:
+        - InternalApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: Streamed chat response
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-cache
+            X-Accel-Buffering:
+              schema:
+                type: string
+              example: "no"
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                event: delta
+                data: {"text":"I am "}
+
+                event: done
+                data: {"model":"fake","latencyMs":120}
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+components:
+  securitySchemes:
+    InternalApiKey:
+      type: apiKey
+      in: header
+      name: X-Internal-Key
+
+  schemas:
+    ChatRequest:
+      type: object
+      required:
+        - persona
+        - lang
+        - messages
+      properties:
+        persona:
+          type: object
+          required:
+            - name
+            - systemPrompt
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 100
+            systemPrompt:
+              type: string
+              minLength: 1
+              maxLength: 4000
+        lang:
+          type: string
+          enum:
+            - ar
+            - en
+            - fr
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: The last message must have role user.
+          items:
+            type: object
+            required:
+              - role
+              - text
+            properties:
+              role:
+                type: string
+                enum:
+                  - user
+                  - assistant
+              text:
+                type: string
+                minLength: 1
+                maxLength: 2000
+        context:
+          type: array
+          description: Optional museum context texts. Defaults to an empty array.
+          maxItems: 10
+          default: []
+          items:
+            type: string
+            maxLength: 4000
+
+  responses:
+    BadRequest:
+      description: Invalid request body
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            properties:
+              type:
+                type: string
+              title:
+                type: string
+              status:
+                type: integer
+              detail:
+                type: string
+              code:
+                type: string
+
+    Unauthorized:
+      description: Missing or invalid internal API key
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            properties:
+              type:
+                type: string
+              title:
+                type: string
+              status:
+                type: integer
+              detail:
+                type: string
+              code:
+                type: string
